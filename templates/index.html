@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Randomizer + Chat</title>
+</head>
+<body>
+    <h1>Randomizer Game</h1>
+    <div id="status">Connecting...</div>
+
+    <div style="margin-top: 10px;">
+        <button id="rollBtn" disabled>Roll (0-12)</button>
+        <span id="rollResult"></span>
+    </div>
+
+    <h3 style="margin-top: 20px;">Chat (winner only)</h3>
+    <div>
+        <input type="text" id="messageInput" placeholder="Type a message" disabled>
+        <button id="sendBtn" disabled>Send</button>
+    </div>
+    <div id="messages" style="margin-top: 10px; border: 1px solid #ccc; padding: 10px; height: 300px; overflow-y: scroll;"></div>
+
+    <script>
+        const messagesDiv = document.getElementById('messages');
+        const messageInput = document.getElementById('messageInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const rollBtn = document.getElementById('rollBtn');
+        const rollResult = document.getElementById('rollResult');
+        const statusDiv = document.getElementById('status');
+
+        const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+
+        let myId = null;
+        let canChat = false;
+        let roundActive = false;
+        let connected = 0;
+
+        ws.onopen = function() {
+            statusDiv.textContent = 'Connected';
+        };
+
+        ws.onmessage = function(event) {
+            try {
+                const msg = JSON.parse(event.data);
+                if (msg.type === 'welcome') {
+                    myId = msg.data.id;
+                } else if (msg.type === 'state') {
+                    roundActive = !!msg.data.roundActive;
+                    connected = msg.data.connected;
+                    const clients = msg.data.clients || [];
+                    const me = clients.find(c => c.id === myId);
+                    canChat = !!(me && me.canChat);
+                    updateUI(me);
+                } else if (msg.type === 'chat') {
+                    addMessage(`${msg.data.from}: ${msg.data.text}`);
+                } else {
+                    addMessage(event.data);
+                }
+            } catch (e) {
+                addMessage(event.data);
+            }
+        };
+
+        ws.onclose = function() {
+            statusDiv.textContent = 'Disconnected';
+            rollBtn.disabled = true;
+            messageInput.disabled = true;
+            sendBtn.disabled = true;
+        };
+
+        rollBtn.addEventListener('click', function() {
+            ws.send(JSON.stringify({ type: 'roll', data: {} }));
+        });
+
+        sendBtn.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        function sendMessage() {
+            const text = messageInput.value.trim();
+            if (!text) return;
+            if (!canChat) return;
+            ws.send(JSON.stringify({ type: 'chat', data: { text } }));
+            messageInput.value = '';
+        }
+
+        function updateUI(me) {
+            const canRoll = roundActive && connected >= 2 && connected <= 4 && me && !me.rolled;
+            rollBtn.disabled = !canRoll;
+            rollResult.textContent = me && me.roll >= 0 ? `Your roll: ${me.roll}` : '';
+            messageInput.disabled = !canChat;
+            sendBtn.disabled = !canChat;
+
+            if (connected < 2) {
+                statusDiv.textContent = `Waiting for players: ${connected}/2`;
+            } else if (connected > 4) {
+                statusDiv.textContent = `Too many players: ${connected}. Round disabled.`;
+            } else if (roundActive) {
+                statusDiv.textContent = 'Round active: click Roll once';
+            } else {
+                statusDiv.textContent = 'Round inactive';
+            }
+        }
+
+        function addMessage(message) {
+            const p = document.createElement('p');
+            p.textContent = message;
+            messagesDiv.appendChild(p);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+    </script>
+</body>
+</html>
